@@ -13,22 +13,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-// --- TIPOS ---
 type Sale = Database['public']['Tables']['service_orders']['Row'];
 type SaleItem = { name: string; quantity: number; unitPrice: number; totalPrice: number; weight: number | null; [key: string]: any; };
 
-// ============================================================================
-// MODAL DE DETALHES DO PEDIDO
-// ============================================================================
 const OrderDetailsModal = ({ sale, open, onOpenChange }: {
     sale: Sale | null;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) => {
     if (!sale) return null;
-
     const items = (sale.items as unknown as SaleItem[]) || [];
-
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-lg">
@@ -74,10 +68,6 @@ const OrderDetailsModal = ({ sale, open, onOpenChange }: {
     );
 };
 
-
-// ============================================================================
-// MODAL DE GERENCIAMENTO DE PEDIDOS
-// ============================================================================
 const OrdersModal = ({ open, onOpenChange, sales, onOrdersUpdate }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -86,11 +76,38 @@ const OrdersModal = ({ open, onOpenChange, sales, onOrdersUpdate }: {
 }) => {
   const [orderToDelete, setOrderToDelete] = useState<Sale | null>(null);
   const [orderToEdit, setOrderToEdit] = useState<Sale | null>(null);
-  const [selectedSale, setSelectedSale] = useState<Sale | null>(null); // Estado para detalhes
+  const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [newPrice, setNewPrice] = useState("");
 
-  const handleDelete = async () => { /* ... lógica de delete ... */ };
-  const handleUpdate = async () => { /* ... lógica de update ... */ };
+  const handleDelete = async () => {
+    if (!orderToDelete || !orderToDelete.items) return;
+    await supabase.rpc('increment_stock_from_sale', { sale_items: orderToDelete.items });
+    const { error } = await supabase.from('service_orders').delete().eq('id', orderToDelete.id);
+    if (error) {
+      alert(`Erro ao deletar venda: ${error.message}`);
+    } else {
+      alert('Venda deletada e estoque devolvido com sucesso!');
+      onOrdersUpdate();
+    }
+    setOrderToDelete(null);
+  };
+  
+  const handleUpdate = async () => {
+    const price = parseFloat(newPrice);
+    if (!orderToEdit || isNaN(price) || price < 0) {
+        alert("Valor inválido.");
+        return;
+    }
+    const { error } = await supabase.from('service_orders').update({ total_value: price }).eq('id', orderToEdit.id);
+    if (error) {
+      alert(`Erro ao atualizar valor: ${error.message}`);
+    } else {
+      alert("Valor da venda atualizado com sucesso!");
+      onOrdersUpdate();
+    }
+    setOrderToEdit(null);
+    setNewPrice("");
+  };
 
   return (
     <>
@@ -108,11 +125,18 @@ const OrdersModal = ({ open, onOpenChange, sales, onOrdersUpdate }: {
                   </div>
                   <div className="flex items-center gap-4">
                     <span className="font-bold text-lg text-primary">R$ {sale.total_value.toFixed(2)}</span>
-                    <DropdownMenu onOpenChange={(e) => e}>
-                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                    <DropdownMenu>
+                      
+                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+                         <Button variant="ghost" size="icon"><MoreHorizontal /></Button>
+                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
-                        <DropdownMenuItem onClick={() => { setOrderToEdit(sale); setNewPrice(String(sale.total_value)); }}><Pen className="mr-2 h-4 w-4"/> Editar Valor</DropdownMenuItem>
-                        <DropdownMenuItem className="text-red-500" onClick={() => setOrderToDelete(sale)}><Trash2 className="mr-2 h-4 w-4"/> Deletar Venda</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => { setOrderToEdit(sale); setNewPrice(String(sale.total_value)); }}>
+                            <Pen className="mr-2 h-4 w-4"/> Editar Valor
+                        </DropdownMenuItem>
+                        <DropdownMenuItem className="text-red-500" onClick={() => setOrderToDelete(sale)}>
+                            <Trash2 className="mr-2 h-4 w-4"/> Deletar Venda
+                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
@@ -125,23 +149,25 @@ const OrdersModal = ({ open, onOpenChange, sales, onOrdersUpdate }: {
       
       <OrderDetailsModal sale={selectedSale} open={!!selectedSale} onOpenChange={() => setSelectedSale(null)} />
 
-      {/* ... (AlertDialog para Deletar e Dialog para Editar ficam aqui, iguais a antes) ... */}
       <AlertDialog open={!!orderToDelete} onOpenChange={() => setOrderToDelete(null)}>
-        {/* ... */}
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Confirmar Exclusão</AlertDialogTitle><AlertDialogDescription>Deseja realmente excluir o pedido #{orderToDelete?.id}? O estoque dos itens vendidos será devolvido. Esta ação não pode ser desfeita.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction onClick={handleDelete} className="bg-red-500 hover:bg-red-600">Excluir</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
       </AlertDialog>
+
       <Dialog open={!!orderToEdit} onOpenChange={() => setOrderToEdit(null)}>
-          {/* ... */}
+          <DialogContent>
+              <DialogHeader><DialogTitle>Editar Valor do Pedido #{orderToEdit?.id}</DialogTitle></DialogHeader>
+              <div className="py-4"><Label htmlFor="new-price">Novo Valor Total (R$)</Label><Input id="new-price" type="number" step="0.01" value={newPrice} onChange={e => setNewPrice(e.target.value)} /></div>
+              <DialogFooter><Button variant="outline" onClick={() => setOrderToEdit(null)}>Cancelar</Button><Button onClick={handleUpdate}>Salvar Alteração</Button></DialogFooter>
+          </DialogContent>
       </Dialog>
     </>
   );
 };
 
-// ============================================================================
-// COMPONENTE PRINCIPAL DO DASHBOARD
-// ============================================================================
 const Dashboard = () => {
-    // Todo o resto do seu componente Dashboard fica exatamente igual a antes.
-    // Nenhuma mudança é necessária aqui.
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [todaySales, setTodaySales] = useState<Sale[]>([]);
